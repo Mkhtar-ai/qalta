@@ -1,0 +1,915 @@
+package kz.qalta.app
+
+import android.Manifest
+import android.content.Intent
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
+import java.util.Locale
+
+// ---------- Түстер ----------
+private val PrimaryTeal = Color(0xFF0F766E)
+private val PrimaryTealLight = Color(0xFFD9F0EC)
+private val BackgroundGray = Color(0xFFF6F8F7)
+private val CardWhite = Color(0xFFFFFFFF)
+private val TextPrimary = Color(0xFF111827)
+private val TextSecondary = Color(0xFF6B7280)
+private val BorderSubtle = Color(0xFFE5E7EB)
+private val DangerRed = Color(0xFFDC2626)
+private val DangerRedBg = Color(0xFFFEE2E2)
+private val WarningOrange = Color(0xFFF59E0B)
+private val WarningOrangeBg = Color(0xFFFEF3C7)
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent { MaterialTheme { Surface(color = BackgroundGray) { QaltaScreen() } } }
+    }
+}
+
+private fun kzt(x: Double) = String.format(Locale.US, "%,.0f", x).replace(',', ' ') + " ₸"
+
+/** Санаттың қазақша атауы бойынша эмодзи. */
+private fun categoryEmoji(label: String): String {
+    val l = label.lowercase()
+    return when {
+        l.contains("тамақ") || l.contains("кафе") -> "🍔"
+        l.contains("азық") -> "🛒"
+        l.contains("көлік") -> "🚕"
+        l.contains("ойын") -> "🎬"
+        l.contains("киім") || l.contains("сатып") -> "🛍"
+        l.contains("байланыс") || l.contains("жазылым") -> "📱"
+        l.contains("денсаулық") -> "💊"
+        l.contains("оқу") -> "📚"
+        else -> "•"
+    }
+}
+
+/** Иконка орнына қарапайым таңба (material-icons кітапханасы қажет емес). */
+@Composable
+private fun Glyph(symbol: String, tint: Color, sizeSp: Int) {
+    Text(text = symbol, color = tint, fontSize = sizeSp.sp, fontWeight = FontWeight.Bold)
+}
+
+@Composable
+fun QaltaScreen() {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var status by remember { mutableStateOf<Status?>(null) }
+    var expenses by remember { mutableStateOf<List<Expense>>(emptyList()) }
+    var limitText by remember { mutableStateOf("") }
+    var expenseText by remember { mutableStateOf("") }
+    var message by remember { mutableStateOf<String?>(null) }
+    var explanation by remember { mutableStateOf<String?>(null) }
+    var serverText by remember { mutableStateOf(Config.baseUrl(ctx)) }
+    var settingsExpanded by remember { mutableStateOf(false) }
+
+    val notifPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    // keepMessage = true: сәтті жаңартудан кейін алдыңғы хабарламаны өшірмейді
+    fun refresh(keepMessage: Boolean = false) {
+        scope.launch {
+            try {
+                status = ApiClient.today(ctx)
+                expenses = ApiClient.expenses(ctx)
+                if (!keepMessage) message = null
+            } catch (e: Exception) {
+                message = "Сервермен байланыс жоқ. Сервер қосулы ма, мекенжайы дұрыс па?"
+            }
+        }
+    }
+    LaunchedEffect(Unit) { refresh() }
+
+    val st = status
+    val bars = WindowInsets.systemBars.asPaddingValues()
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(BackgroundGray)
+            .imePadding(),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = 20.dp + bars.calculateTopPadding(),
+            bottom = 20.dp + bars.calculateBottomPadding()
+        ),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        // --- Тақырып ---
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(PrimaryTeal),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Q",
+                            color = Color.White,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Column {
+                        Text(
+                            text = "Qalta",
+                            fontSize = 24.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary,
+                            lineHeight = 26.sp
+                        )
+                        Text(
+                            text = "Күндік бюджет бақылауы",
+                            fontSize = 12.sp,
+                            color = TextSecondary
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = { refresh() },
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(CardWhite)
+                ) {
+                    Glyph("↻", PrimaryTeal, 20)
+                }
+            }
+        }
+
+        // --- Қате тақтайшасы ---
+        message?.let { errText ->
+            item {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    color = DangerRedBg,
+                    border = BorderStroke(1.dp, DangerRed.copy(alpha = 0.25f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Glyph("⚠", DangerRed, 20)
+                        Text(
+                            text = errText,
+                            color = DangerRed,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
+
+        // --- Жоғарғы карточка: қалдық, лимит, жұмсалған, прогресс ---
+        item {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .shadow(
+                        elevation = 6.dp,
+                        shape = RoundedCornerShape(24.dp),
+                        ambientColor = Color.Black.copy(alpha = 0.05f),
+                        spotColor = Color.Black.copy(alpha = 0.08f)
+                    ),
+                shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(containerColor = CardWhite)
+            ) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    if (st == null || st.dailyLimit == null) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "Бүгінгі қалдық",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = TextSecondary
+                            )
+                            Text(
+                                text = "Күндік лимитті қойыңыз",
+                                fontSize = 22.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary
+                            )
+                            Text(
+                                text = "Төмендегі өріс арқылы тәуліктік соманы белгілеңіз",
+                                fontSize = 13.sp,
+                                color = TextSecondary
+                            )
+                        }
+                    } else {
+                        val ratio = if (st.dailyLimit > 0) (st.spent / st.dailyLimit).toFloat() else 0f
+                        val isOver = st.exceeded || ratio > 1f
+                        val isLow = !isOver && ratio > 0.8f
+
+                        val accentColor = when {
+                            isOver -> DangerRed
+                            isLow -> WarningOrange
+                            else -> PrimaryTeal
+                        }
+                        val badgeBg = when {
+                            isOver -> DangerRedBg
+                            isLow -> WarningOrangeBg
+                            else -> PrimaryTealLight
+                        }
+                        val statusBadgeText = when {
+                            isOver -> "Лимит асты"
+                            isLow -> "< 20% қалды"
+                            else -> "Қалыпты"
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = if (st.exceeded) "Артық жұмсалды" else "Бүгінге қалды",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = TextSecondary
+                                )
+                                Text(
+                                    text = if (st.exceeded) "-${kzt(st.overBy)}" else kzt(st.remaining ?: 0.0),
+                                    fontSize = 34.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = accentColor,
+                                    letterSpacing = (-0.5).sp
+                                )
+                            }
+
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = badgeBg
+                            ) {
+                                Text(
+                                    text = statusBadgeText,
+                                    color = accentColor,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+
+                        // Прогресс жолағы
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            LinearProgressIndicator(
+                                progress = { ratio.coerceIn(0f, 1f) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(10.dp)
+                                    .clip(CircleShape),
+                                color = accentColor,
+                                trackColor = Color(0xFFEDF1F0)
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column {
+                                    Text(
+                                        text = "Жұмсалды",
+                                        fontSize = 12.sp,
+                                        color = TextSecondary
+                                    )
+                                    Text(
+                                        text = kzt(st.spent),
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = TextPrimary
+                                    )
+                                }
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(
+                                        text = "Лимит",
+                                        fontSize = 12.sp,
+                                        color = TextSecondary
+                                    )
+                                    Text(
+                                        text = kzt(st.dailyLimit),
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = TextPrimary
+                                    )
+                                }
+                            }
+                        }
+
+                        if (st.categories.isNotEmpty()) {
+                            HorizontalDivider(color = BorderSubtle, thickness = 1.dp)
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                st.categories.forEach { cat ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = categoryEmoji(cat.label),
+                                                fontSize = 14.sp
+                                            )
+                                            Text(
+                                                text = cat.label,
+                                                fontSize = 13.sp,
+                                                color = TextSecondary
+                                            )
+                                        }
+                                        Text(
+                                            text = kzt(cat.total),
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = TextPrimary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // --- Блок: Лимит қою ---
+        item {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .shadow(
+                        elevation = 3.dp,
+                        shape = RoundedCornerShape(20.dp),
+                        ambientColor = Color.Black.copy(alpha = 0.04f),
+                        spotColor = Color.Black.copy(alpha = 0.06f)
+                    ),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = CardWhite)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Лимит қою",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        OutlinedTextField(
+                            value = limitText,
+                            onValueChange = { limitText = it.filter { c -> c.isDigit() } },
+                            placeholder = { Text("Күндік лимит, ₸", fontSize = 14.sp) },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = PrimaryTeal,
+                                unfocusedBorderColor = BorderSubtle,
+                                focusedContainerColor = BackgroundGray.copy(alpha = 0.5f),
+                                unfocusedContainerColor = BackgroundGray.copy(alpha = 0.5f)
+                            ),
+                            modifier = Modifier.weight(1f)
+                        )
+                        Button(
+                            onClick = {
+                                val v = limitText.toDoubleOrNull()
+                                if (v != null && v > 0) scope.launch {
+                                    try {
+                                        status = ApiClient.setLimit(ctx, v)
+                                        expenses = ApiClient.expenses(ctx)
+                                        message = null
+                                    } catch (e: Exception) {
+                                        message = "Лимит сақталмады: ${e.message}"
+                                    }
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = PrimaryTeal,
+                                contentColor = Color.White
+                            ),
+                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp)
+                        ) {
+                            Glyph("✓", Color.Unspecified, 18)
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Сақтау", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+        }
+
+        // --- Блок: Шығын қосу ---
+        item {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .shadow(
+                        elevation = 3.dp,
+                        shape = RoundedCornerShape(20.dp),
+                        ambientColor = Color.Black.copy(alpha = 0.04f),
+                        spotColor = Color.Black.copy(alpha = 0.06f)
+                    ),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = CardWhite)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Шығын қосу",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        OutlinedTextField(
+                            value = expenseText,
+                            onValueChange = { expenseText = it },
+                            placeholder = { Text("Мысалы: кофе 1500 ₸", fontSize = 14.sp) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = PrimaryTeal,
+                                unfocusedBorderColor = BorderSubtle,
+                                focusedContainerColor = BackgroundGray.copy(alpha = 0.5f),
+                                unfocusedContainerColor = BackgroundGray.copy(alpha = 0.5f)
+                            ),
+                            modifier = Modifier.weight(1f)
+                        )
+                        Button(
+                            onClick = {
+                                val t = expenseText.trim()
+                                if (t.isNotEmpty()) scope.launch {
+                                    try {
+                                        val r = ApiClient.addExpense(ctx, t)
+                                        message = if (r.saved) null else when (r.reason) {
+                                            "amount_not_found" -> "Соманы таппадым. Мысалы: кофе 1500 ₸"
+                                            "income_ignored" -> "Бұл шығын емес, өткізіп жібердім"
+                                            "duplicate" -> "Бұл шығын жаңа ғана қосылған"
+                                            else -> "Қосылмады"
+                                        }
+                                        expenseText = ""
+                                        refresh(keepMessage = true)
+                                    } catch (e: Exception) {
+                                        message = "Қате: ${e.message}"
+                                    }
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = PrimaryTeal,
+                                contentColor = Color.White
+                            ),
+                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp)
+                        ) {
+                            Glyph("+", Color.Unspecified, 18)
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Қосу", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+        }
+
+        // --- ЖИ түсіндірмесі батырмасы және жауап карточкасы ---
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Button(
+                    onClick = {
+                        scope.launch {
+                            explanation = try {
+                                ApiClient.explain(ctx)
+                            } catch (e: Exception) {
+                                "Түсіндірме алынбады"
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = PrimaryTeal,
+                        contentColor = Color.White
+                    ),
+                    contentPadding = PaddingValues(vertical = 14.dp)
+                ) {
+                    Text(text = "✨", fontSize = 16.sp)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "ЖИ түсіндірмесі",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                explanation?.let { aiText ->
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .shadow(
+                                elevation = 3.dp,
+                                shape = RoundedCornerShape(20.dp),
+                                ambientColor = PrimaryTeal.copy(alpha = 0.08f),
+                                spotColor = PrimaryTeal.copy(alpha = 0.12f)
+                            ),
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = CardWhite),
+                        border = BorderStroke(1.dp, PrimaryTeal.copy(alpha = 0.2f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(PrimaryTealLight),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Glyph("ℹ", PrimaryTeal, 20)
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = "ЖИ талдауы",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = PrimaryTeal
+                                )
+                                Text(
+                                    text = aiText,
+                                    fontSize = 14.sp,
+                                    lineHeight = 20.sp,
+                                    color = TextPrimary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // --- Шығындар тізімінің тақырыбы ---
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Бүгінгі шығындар",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary
+                )
+                if (expenses.isNotEmpty()) {
+                    Text(
+                        text = "${expenses.size} операция",
+                        fontSize = 13.sp,
+                        color = TextSecondary
+                    )
+                }
+            }
+        }
+
+        if (expenses.isEmpty()) {
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = CardWhite)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 28.dp, horizontal = 16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(text = "💸", fontSize = 28.sp)
+                        Text(
+                            text = "Бүгін әлі шығын жоқ",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = "Жоғарыдан жаңа шығын қосып көріңіз",
+                            fontSize = 13.sp,
+                            color = TextSecondary
+                        )
+                    }
+                }
+            }
+        } else {
+            items(expenses) { e ->
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .shadow(
+                            elevation = 2.dp,
+                            shape = RoundedCornerShape(18.dp),
+                            ambientColor = Color.Black.copy(alpha = 0.03f),
+                            spotColor = Color.Black.copy(alpha = 0.05f)
+                        ),
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = CardWhite)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(PrimaryTealLight),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = categoryEmoji(e.category),
+                                fontSize = 20.sp
+                            )
+                        }
+
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = e.merchant,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = e.category,
+                                fontSize = 12.sp,
+                                color = TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        Text(
+                            text = "-${kzt(e.amount)}",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TextPrimary
+                        )
+                    }
+                }
+            }
+        }
+
+        // --- Жиналатын карточка: Баптаулар ---
+        item {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp, bottom = 16.dp)
+                    .shadow(
+                        elevation = 3.dp,
+                        shape = RoundedCornerShape(20.dp),
+                        ambientColor = Color.Black.copy(alpha = 0.04f),
+                        spotColor = Color.Black.copy(alpha = 0.06f)
+                    ),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = CardWhite)
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { settingsExpanded = !settingsExpanded }
+                            .padding(16.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(BackgroundGray),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Glyph("⚙", PrimaryTeal, 20)
+                            }
+                            Text(
+                                text = "Баптаулар",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary
+                            )
+                        }
+                        Glyph(if (settingsExpanded) "▲" else "▼", TextSecondary, 14)
+                    }
+
+                    AnimatedVisibility(visible = settingsExpanded) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            HorizontalDivider(color = BorderSubtle, thickness = 1.dp)
+
+                            // Сервер мекенжайы
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = "Сервер мекенжайы",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = TextPrimary
+                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    OutlinedTextField(
+                                        value = serverText,
+                                        onValueChange = { serverText = it },
+                                        placeholder = { Text("http://192.168.1.5:8000", fontSize = 13.sp) },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(14.dp),
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedBorderColor = PrimaryTeal,
+                                            unfocusedBorderColor = BorderSubtle,
+                                            focusedContainerColor = BackgroundGray.copy(alpha = 0.5f),
+                                            unfocusedContainerColor = BackgroundGray.copy(alpha = 0.5f)
+                                        ),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Button(
+                                        onClick = {
+                                            Config.setBaseUrl(ctx, serverText)
+                                            serverText = Config.baseUrl(ctx)
+                                            message = null
+                                            refresh()
+                                        },
+                                        shape = RoundedCornerShape(14.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = PrimaryTeal,
+                                            contentColor = Color.White
+                                        ),
+                                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp)
+                                    ) {
+                                        Text("Сақтау", fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
+
+                            HorizontalDivider(color = BorderSubtle, thickness = 1.dp)
+
+                            // Рұқсаттар
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = "Автоматты есеп үшін 3 рұқсат керек",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = TextPrimary
+                                )
+
+                                OutlinedButton(
+                                    onClick = {
+                                        if (Build.VERSION.SDK_INT >= 33) {
+                                            notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.dp, PrimaryTeal.copy(alpha = 0.4f)),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = PrimaryTeal)
+                                ) {
+                                    Text(
+                                        text = "1. Ескертулерді көрсетуге рұқсат",
+                                        modifier = Modifier.fillMaxWidth(),
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+
+                                OutlinedButton(
+                                    onClick = {
+                                        ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.dp, PrimaryTeal.copy(alpha = 0.4f)),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = PrimaryTeal)
+                                ) {
+                                    Text(
+                                        text = "2. Kaspi хабарламаларын оқуға рұқсат",
+                                        modifier = Modifier.fillMaxWidth(),
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+
+                                OutlinedButton(
+                                    onClick = {
+                                        ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.dp, PrimaryTeal.copy(alpha = 0.4f)),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = PrimaryTeal)
+                                ) {
+                                    Text(
+                                        text = "3. Kaspi ашылғанда ескерту (Qalta қосу)",
+                                        modifier = Modifier.fillMaxWidth(),
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+
+                                Text(
+                                    text = "Қосымша тек төлем хабарламаларын және Kaspi ашылғанын біледі. Экран мазмұнын оқымайды.",
+                                    fontSize = 12.sp,
+                                    lineHeight = 16.sp,
+                                    color = TextSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
