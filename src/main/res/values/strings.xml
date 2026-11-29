@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Qalta</string>
+    <string name="guard_desc">Kaspi ашылғанда күндік лимит туралы ескертеді. Экран мазмұнын оқымайды.</string>
+</resources>

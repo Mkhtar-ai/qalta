@@ -1,0 +1,7 @@
+text,expected_amount,expected_category
+"Покупка 1 500 ₸ Coffee Boom",1500,food_cafe
+"Оплата 2 200 ₸ Magnum",2200,groceries
+"Покупка: 3 400 ₸ Yandex Go",3400,transport
+"Баланс 25 000 ₸. Покупка 990 ₸ Netflix",990,subscriptions
+"Оплата 4 800 ₸ Cinema Park",4800,entertainment
+"Покупка 12 345,50 ₸ Technodom",12345.5,shopping
